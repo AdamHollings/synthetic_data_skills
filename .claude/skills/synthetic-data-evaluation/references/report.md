@@ -65,22 +65,22 @@ Fidelity deliberately traded for coherence, and where.
 
 ### RAG summary
 
-| Level | Scope | RAG | Summary |
-| --- | --- | --- | --- |
-| L0 | Schema conformance | 🟢/🔴 | X/Y tables pass; Z fields flagged |
-| L1 | Univariate distributions | 🟢/🟡/🔴 | Worst Hellinger: X (field). N fields Amber or Red. |
-| L1 | Missingness rates | 🟢/🟡/🔴 | N fields within range; M fields flagged |
-| L2 | Multivariate associations | 🟢/🟡/🔴 | Key pairs checked; worst Cramér's V gap: X |
-| L2 | Mode collapse (Gower) | 🟢/🟡/🔴 | NN distance distribution shape |
-| L2 | Provider completeness | 🟢/🟡/🔴 | Variance present / absent (if provider-level) |
-| L3 | Clinical plausibility | 🟢/🔴 | N rules checked; M violations found |
-| Fairness | Representation adequacy | 🟢/🟡/🔴 | Worst Hellinger across protected groups |
-| Fairness | Disparity preservation | 🟢/🟡/🔴 | Worst ratio deviation vs published |
-| Fairness | Per-subgroup (High only) | 🟢/🟡/🔴 | Within-group Hellinger/KS; amplification ratio |
+| Level | Scope | Test | RAG | Result |
+| --- | --- | --- | --- | --- |
+| L0 | Schema conformance | [test_description from constraint or evaluator] | 🟢/🔴 | [evidence] |
+| L0 | Cross-table FK | [FK constraint test_descriptions] | 🟢/🔴 | [N/N pass] |
+| L1 | Univariate: [field] | [metric, reference, threshold from test_description] | 🟢/🟡/🔴 | [H = X.XXXX] |
+| L1 | Missingness: [field] | [field missingness within Npp of published rate] | 🟢/🟡/🔴 | [X.X% (Y.Ypp off)] |
+| L2 | Multivariate: [pair] | [association metric and expected direction] | 🟢/🟡/🔴 | [V = X.XXXX] |
+| L3 | Clinical: [rule] | [cross-field rule or range constraint test_description] | 🟢/🔴 | [PASS or N violations] |
+| Fairness | [check] | [test_description] | 🟢/🟡/🔴 | [evidence] |
 
-One row per evaluation category, not per field. The RAG rating reflects the worst result
-in that category. Fields or pairs that scored Amber or Red are listed in the Detail section
-below — Green items are not enumerated individually.
+The **Test column is mandatory.** It states the specific validation: the metric, reference source,
+and threshold. Populate from `evaluation_results.json` when it exists. Checks that did not run
+get RAG='⚪' and Test='[description] — not run: [reason]'.
+
+RAG values use emoji circles: 🟢 Green, 🟡 Amber, 🔴 Red, ⚪ not run. These render in GitHub,
+VS Code preview, and most markdown viewers.
 
 RAG bands defined in `fidelity.md` (fidelity metrics) and `fairness.md` (fairness metrics).
 
@@ -115,6 +115,14 @@ If not established, say what would need to run to establish it.
 
 ## 10. Limitations
 Known gaps, unverified assumptions, modalities excluded, anything a reader would otherwise assume.
+
+### Correction history (if applicable)
+
+If RED results were fixed during the generation correction loop (Step 8b), record each iteration:
+
+| Iteration | RED resolved | Fix applied |
+| --- | --- | --- |
+| 1 | [constraint_id and description] | [what code change was made] |
 ```
 
 ## Why the report replaces pass/fail thresholds

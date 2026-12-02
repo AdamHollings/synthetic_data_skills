@@ -83,9 +83,13 @@ Generation progress:
 - [ ] 4. Data specification written (or verified against technical spec); every number has a recorded source
 - [ ] 5. Patient state sampled in code with a seeded RNG; labels derived from it before any content exists
 - [ ] 5a. Missingness modelled — approach agreed (field-level or provider-level), rates sourced, structural NULLs distinguished from stochastic missingness
+- [ ] 5b. constraints.py written — RANGE_CONSTRAINTS, CROSS_FIELD_RULES, DISTRIBUTION_TARGETS, MISSINGNESS_TARGETS, FK_CONSTRAINTS
+- [ ] 5c. RANGE_CONSTRAINTS enforced in state_builder.py (clamp/truncation for every constrained field)
 - [ ] 6. Every modality generated from that state — one clock, per-patient seeds; column counts verified against spec; generator code saved to generators/{dataset}/
 - [ ] 7. REPORT.md sections 1-6 written
-- [ ] 8. Handed to synthetic-data-evaluation
+- [ ] 8a. evaluate.py written with ValidationResult output + evaluation_results.json
+- [ ] 8b. All RED results corrected (re-generate, re-evaluate) or accepted by user
+- [ ] 8c. REPORT.md sections 7-10 written from evaluation_results.json with 5-column RAG table (Test column)
 ```
 
 ## Step 1 — agree scope and route
@@ -135,11 +139,24 @@ Pre-empt these in the brief to save iterations.
 - If not provided, the generator will attempt to find published DQ sources and confirm with the
   user before proceeding.
 
+**About clinical coding references:**
+- Does the dataset contain coded clinical entries (SNOMED CT, ICD-10, OPCS-4, Read codes)?
+- Do you want to provide reference materials for clinical coding validation? Examples: SNOMED CT
+  refset files, clinical guidelines (e.g. Saving Babies' Lives), code dashboard URLs, or published
+  code frequency data. These help validate that generated coded clinical entries use correct and
+  clinically appropriate codes.
+- Default: use codes from the TOS schema and established clinical knowledge.
+
 **About fairness:**
 - Should the synthetic data reproduce real-world outcome disparities, or should it be
   fairness-adjusted (rebalanced to reduce disparities)?
 - If fairness-adjusted: which outcomes and which groups? The evaluation report will note that
   disparity ratios differ from published stats by design.
+
+**About constraints:**
+- Do you want to provide specific constraints on generated values (e.g., gestation 24-42 weeks,
+  CS rate 25-35%, minimum age 16), or should I infer them from published statistics and clinical
+  guidelines? Default: infer from published sources.
 
 **About the use case:**
 - What will this data be used for? (pipeline testing, demos, model training — shapes trade-offs)
@@ -297,6 +314,17 @@ progression, encounter timeline. Sample it from the Step 4 specification in code
 - **Each fix shifts the marginal distribution.** Re-check overall fit against published marginals
   after every batch of fixes, not just the issue you targeted.
 - **NHS numbers must use the 999 test range.** Structurally impossible to collide with real numbers.
+- **Write `constraints.py` alongside the generator.** Define every value range
+  (RANGE_CONSTRAINTS), cross-field rule (CROSS_FIELD_RULES), distribution target
+  (DISTRIBUTION_TARGETS), missingness target (MISSINGNESS_TARGETS), and FK relationship
+  (FK_CONSTRAINTS). Each constraint has an id, test_description, and source. Include user-specified
+  constraints with `source="User-specified"`. `constraints.py` serves three roles: (1) bounds
+  enforcement during sampling, (2) validation checks in `evaluate.py`, (3) test descriptions in
+  the REPORT.md RAG table. Export a `RANGE_BY_FIELD` dict for easy lookup.
+- **Enforce RANGE_CONSTRAINTS during sampling.** Import RANGE_CONSTRAINTS in `state_builder.py`
+  and build a lookup dict. For each constrained field, use
+  `clamp(value, constraint["min"], constraint["max"])` or pass min/max to
+  `sample_truncated_normal()`. Do not hardcode bounds — source them from `constraints.py`.
 - **Protected group representation.** When demographic fields (ethnicity, deprivation, age, sex)
   are part of the sampling chain, verify that the marginal distribution of each matches published
   demographics for the target population. If the user requested fairness-adjusted generation,
@@ -366,8 +394,36 @@ Write `REPORT.md` alongside the data. Fill sections 1-6 (summary, intended use, 
 provenance, labels, coherence) at generation time, not retrospectively. Template and rules:
 `.claude/skills/synthetic-data-evaluation/references/report.md`.
 
-## Step 8 — evaluate
+**Do not leave sections 7-10 as placeholders.** The report is not complete until it includes
+actual validation results and RAG ratings. Proceed immediately to Step 8.
 
-Hand the dataset to the **synthetic-data-evaluation** skill, which completes sections 7-10.
-Required before the data is used in a demo or leaves the environment. That skill handles the
-no-real-seed-data case where train-on-synthetic/test-on-real is impossible.
+## Step 8 — evaluate, correct, and complete the report
+
+Write `evaluate.py` in `generators/{dataset}/` importing all constraint lists from `constraints.py`.
+Each check function returns a list of `ValidationResult` namedtuples with `constraint_id`,
+`test_description`, `metric_value`, `rag`, and `evidence`. `main()` writes
+`evaluation_results.json` and prints a summary.
+
+1. **Run evaluate.py.** Read `evaluation_results.json`.
+
+2. **If any RED results: enter correction loop** (max 3 iterations).
+   a. DIAGNOSE: `constraint_id` tells you what failed; `evidence` tells you how.
+   b. FIX: minimal code change in the generator.
+   c. RE-GENERATE with the same seed.
+   d. RE-EVALUATE. Check for remaining RED.
+   After loop: if RED persists after 3 iterations, flag to user and ask whether to accept or adjust.
+
+   AMBER results are reported but do NOT trigger the correction loop.
+   RED results MUST be resolved before the report is finalised.
+
+3. **Write REPORT.md sections 7-10** from the final `evaluation_results.json`.
+   - **RAG summary table** must have 5 columns: Level | Scope | Test | RAG | Result.
+     The Test column comes from each ValidationResult's `test_description`.
+     RAG values use emoji: 🟢 Green, 🟡 Amber, 🔴 Red, ⚪ not run.
+   - **Exceptions table** listing every Amber and Red result with field, metric, value, and issue.
+   - **Detail sections** with full numeric results for L0-L3 and fairness checks.
+   - **Sections 8-10** (utility, privacy, limitations) filled with actual assessments.
+   - **Correction history** (section 10) if any RED was fixed during the loop.
+
+The **synthetic-data-evaluation** skill handles methodology; this step ensures results are actually
+computed and recorded. Required before the data is used in a demo or leaves the environment.

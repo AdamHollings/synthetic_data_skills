@@ -19,6 +19,13 @@ boundary.
 Low → Medium is a generation improvement. Medium → High is primarily a validation improvement.
 Without real data to compare against, the best claim is Medium.
 
+## Constraint-driven validation
+
+When a `constraints.py` exists alongside the generator, it is the authority for which checks run
+and their thresholds. RANGE_CONSTRAINTS map to L3 (clinical plausibility), DISTRIBUTION_TARGETS
+to L1 (univariate), CROSS_FIELD_RULES to L3, FK_CONSTRAINTS to L0. Each constraint produces one
+`ValidationResult` with its `test_description` for the report.
+
 ## Evaluation levels (L0–L3)
 
 Four evaluation levels, increasing in difficulty and decreasing in tool support. Run in order; a

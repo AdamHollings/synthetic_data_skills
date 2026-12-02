@@ -181,6 +181,11 @@ Four levels, run in order; a dataset failing an earlier level does not need a la
 each level separately — a combined score hides which level failed, and the levels have different
 remedies. → `references/fidelity.md`
 
+**Constraint-driven checking.** When a `constraints.py` exists alongside the generator, load it and
+use the constraint definitions to drive checks. Each constraint becomes a `ValidationResult` with
+the constraint's `test_description`. When no `constraints.py` exists, infer checks from the schema
+and published statistics as today, but still produce `ValidationResult` objects.
+
 **L0 — schema conformance.** Every column the spec defines exists; every coded value is valid;
 column counts match. This is prerequisite. See `references/fidelity.md` Level 0.
 
@@ -196,6 +201,15 @@ missingness was generated, check completeness variance and cross-field correlati
 
 **L3 — clinical.** Domain logic a clinician would catch. Rules-based, written in-house. No
 off-the-shelf metric; do not search for a library.
+
+**L3 — coded clinical entries.** When generated data contains coded clinical entries (SNOMED CT,
+ICD-10, OPCS-4), check: (1) coded fields are populated where the specification requires them,
+(2) scheme and code fields are consistent (scheme set ↔ code non-empty), (3) UCUM units accompany
+numeric observations, (4) codes are valid via API lookup where available (NHS ontology FHIR endpoint
+for SNOMED CT), (5) code variety is reasonable (activity tables should use multiple distinct codes),
+(6) at medium fidelity, coded entry frequencies are clinically coherent with the patient state that
+generated them (e.g. CS procedure count ≈ CS delivery count). When a `clinical_coding_checks.py`
+exists alongside the generator, import and call it rather than reimplementing.
 
 ### Interpreting distance metrics
 
@@ -267,6 +281,21 @@ per-subgroup Hellinger/KS whenever overall metrics are Green.
 
 Complete sections 7-10 of the dataset's `REPORT.md`: fidelity, utility, privacy and disclosure,
 limitations. Template and rules: `references/report.md`.
+
+**The RAG summary table and exceptions table in section 7 are mandatory.** Never leave section 7
+as a placeholder or write "evaluation has not yet been run." Every evaluation must produce:
+1. A RAG summary table with 5 columns: Level | Scope | Test | RAG | Result. The Test column
+   states the specific validation from `test_description` (metric, reference, threshold). RAG
+   values use emoji: 🟢 Green, 🟡 Amber, 🔴 Red, ⚪ not run.
+2. An exceptions table listing every Amber and Red result with field, metric, value and issue
+3. Full numeric detail for every check that ran (L0-L3, fairness)
+If a check could not run, state why in the detail — it still gets a row in the RAG table with
+⚪ and Test='[description] — not run: [reason]'.
+
+**Structured output.** Write `evaluation_results.json` with one `ValidationResult` per check. If
+any results are RED and this evaluation was invoked from the generation flow, the correction loop
+(generation Step 8b) handles fix-regenerate-re-evaluate. If standalone, report RED results to the
+user with the structured detail.
 
 Reports must stand alone per fidelity level. Do not reference or compare to other fidelity levels
 within a report.
