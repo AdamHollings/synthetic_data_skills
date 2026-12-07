@@ -183,6 +183,10 @@ def check_fk(data_dir):
     fk_fail = 0
     fk_details = []
 
+    def column(table, field):
+        with open(data_dir / f"{table}.csv", encoding="utf-8") as f:
+            return [r[field] for r in csv.DictReader(f)]
+
     for fk in FK_CONSTRAINTS:
         child_path = data_dir / f"{fk['child_table']}.csv"
         parent_path = data_dir / f"{fk['parent_table']}.csv"
@@ -191,30 +195,28 @@ def check_fk(data_dir):
             fk_details.append(f"{fk['id']}: missing CSV")
             continue
 
-        parent_rows = load_csv(parent_path)
-        parent_keys = set(r[fk["parent_field"]] for r in parent_rows)
-        child_rows = load_csv(child_path)
-        child_keys = set(r[fk["child_field"]] for r in child_rows)
-        orphans = child_keys - parent_keys
+        parent_keys = set(column(fk["parent_table"], fk["parent_field"]))
+        child_keys = column(fk["child_table"], fk["child_field"])
+        orphan_rows = sum(1 for k in child_keys if k not in parent_keys)
 
-        if orphans:
+        if orphan_rows:
             fk_fail += 1
-            fk_details.append(f"{fk['id']}: {len(orphans)} orphan(s)")
+            fk_details.append(f"{fk['id']} {fk['child_table']}->{fk['parent_table']}: "
+                              f"{orphan_rows:,}/{len(child_keys):,} orphan rows")
         else:
             fk_pass += 1
 
     total_fk = fk_pass + fk_fail
     fk_rag = "GREEN" if fk_fail == 0 else "RED"
-    evidence = f"{fk_pass}/{total_fk} pass"
+    evidence = f"{fk_pass}/{total_fk} links pass"
     if fk_details:
         evidence += f"; {'; '.join(fk_details)}"
 
-    test_descriptions = "; ".join(fk["test_description"] for fk in FK_CONSTRAINTS)
     results.append(ValidationResult(
         constraint_id="L0-FK",
         level="L0",
         scope="Cross-table FK",
-        test_description=test_descriptions,
+        test_description=f"All {len(FK_CONSTRAINTS)} parent-child links resolve (no orphan rows)",
         metric_name="fk_check",
         metric_value=fk_pass,
         rag=fk_rag,
@@ -368,6 +370,8 @@ def check_l2(data_dir):
     msd109 = load_csv(data_dir / "MSD109.csv")
     prov_miss = defaultdict(lambda: [0, 0])
     for r in msd109:
+        if not r.get("ObsCode"):  # finding rows have no ObsValue by design
+            continue
         org = r.get("OrgCodeProvider", "")
         obs_val = r.get("ObsValue", "")
         prov_miss[org][1] += 1

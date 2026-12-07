@@ -11,6 +11,7 @@ import random  # noqa: E402
 from datetime import datetime, timedelta
 
 from . import config
+from .constraints import RANGE_BY_FIELD
 from .derived_fields import (
     age_at_event, age_in_hours, baby_boilerplate_d_fields,
     boilerplate_d_fields, day_of_week, gestational_age_days,
@@ -20,8 +21,13 @@ from .derived_fields import (
 from .distributions import (
     ADMISSION_METHOD_WEIGHTS, DELIVERY_PROC_MAP, DISCHARGE_DEST_WEIGHTS,
     DISCHARGE_METHOD_WEIGHTS, ICD10_CODES, SNOMED_CODES, UCUM_UNITS,
-    weighted_choice,
+    clamp, weighted_choice,
 )
+
+
+def _in_range(field, value):
+    rc = RANGE_BY_FIELD[field]
+    return clamp(value, rc["min"], rc["max"])
 
 
 def _fmt_date(d):
@@ -88,14 +94,20 @@ def _procedure_raw(snomed_code):
     return {"proc_scheme": "06", "proc_code": snomed_code}
 
 
+def _smoking_finding_key(smoking_status):
+    """SNOMED key for a smoking-status finding; None when status was not stated."""
+    return {"never": "non_smoker_finding", "current": "smoker_finding",
+            "ex": "ex_smoker_finding"}.get(smoking_status)
+
+
 def _set_master_snomed(row, act):
     """Populate MasterSnomedCT* when scheme indicates SNOMED CT."""
     if act.get("obs_scheme") == "03":
         row["MasterSnomedCTObsCode"] = act.get("obs_code", "")
     if act.get("find_scheme") == "04":
-        row["MasterSnomedCTFindCode"] = act.get("find_code", "")
+        row["MasterSnomedCTFindingCode"] = act.get("find_code", "")
     if act.get("proc_scheme") == "06":
-        row["MasterSnomedCTProcCode"] = act.get("proc_code", "")
+        row["MasterSnomedCTProcedureCode"] = act.get("proc_code", "")
 
 
 def _bp_at_contact(rng, state, gest_weeks):
@@ -145,18 +157,14 @@ def _antenatal_activities(state, contact):
         acts.append(_obs("fetal_heart_rate", fhr, "heart_rate"))
 
     if contact["type"] == "booking" or (gw % 12 < 4 and rng.random() < 0.4):
-        smoking = s["smoking_status"]
-        if smoking == "never":
-            acts.append(_finding("non_smoker_finding"))
-        elif smoking == "current":
-            acts.append(_finding("smoker_finding"))
-        else:
-            acts.append(_finding("ex_smoker_finding"))
+        smoking_key = _smoking_finding_key(s["smoking_status"])
+        if smoking_key:
+            acts.append(_finding(smoking_key))
 
     if contact["type"] == "dating_scan" or (10 <= gw <= 14 and rng.random() < 0.3):
         acts.append(_procedure("dating_scan"))
 
-    if 18 <= gw <= 22 and rng.random() < 0.5:
+    if contact["type"] == "anomaly_scan":
         acts.append(_procedure("anomaly_scan"))
 
     if 26 <= gw <= 30 and s["gdm"] and rng.random() < 0.5:
@@ -180,20 +188,12 @@ def build_msd000(states):
     bp = {
         "MSD000_ID": "1",
         "OrgCodeProvider": row["OrgIDProvider"],
-        "RecordNumber": "1",
         "UniqSubmissionID": config.SUBMISSION_ID,
         "Effective_From": config.EFFECTIVE_FROM,
         "RPStartDate": config.REPORTING_PERIOD_START,
         "RPEndDate": config.REPORTING_PERIOD_END,
     }
     row.update(bp)
-
-    for tid in ["MSD001", "MSD002", "MSD003", "MSD004", "MSD101", "MSD102",
-                "MSD103", "MSD104", "MSD105", "MSD106", "MSD107", "MSD108",
-                "MSD109", "MSD201", "MSD202", "MSD203", "MSD301", "MSD302",
-                "MSD401", "MSD402", "MSD403", "MSD404", "MSD405", "MSD406",
-                "MSD501", "MSD502", "MSD503", "MSD504", "MSD901"]:
-        row[f"RowCount{tid}"] = ""
     return [row]
 
 
@@ -269,9 +269,6 @@ def build_msd002(state):
     }
     row.update(bp)
 
-    row["OrgIDCCGGPPractice"] = ""
-    row["OrgIDSubICBLocGPPractice"] = ""
-    row["OrgIDICBGPPractice"] = ""
     return [row]
 
 
@@ -423,7 +420,7 @@ def build_msd103(state):
     }
     row.update(bp)
 
-    row["GestAgeDatingScan"] = gestational_age_days(s["lmp"], scan_date) or ""
+    row["GestAgeDatUltraDate"] =gestational_age_days(s["lmp"], scan_date) or ""
     return [row]
 
 
@@ -486,11 +483,6 @@ def _build_diagnosis_rows(state, table_id, conditions, is_provisional=True):
             }
         row.update(bp)
 
-        for null_field in ["MasterSnomedCTDiagCode", "MapICD10Code",
-                           "MasterICD10DiagCode", "MapSnomedCTCode",
-                           "MasterOPCS4ProcCode", "MapOPCS4ProcCode"]:
-            row[null_field] = ""
-
         rows.append(row)
     return rows
 
@@ -519,10 +511,6 @@ def build_msd107(state):
             "DiagDate": _fmt_date(s["booking_date"] - timedelta(days=s["rng"].randint(30, 3650))),
         }
         row.update(bp)
-        for null_field in ["MasterSnomedCTDiagCode", "MapICD10Code",
-                           "MasterICD10DiagCode", "MapSnomedCTCode",
-                           "MasterOPCS4ProcCode", "MapOPCS4ProcCode"]:
-            row[null_field] = ""
         rows.append(row)
     return rows
 
@@ -540,11 +528,7 @@ def build_msd108(state):
             "SituationScheme": "04",
         }
         row.update(bp)
-        row["MasterSnomedCTSitCode"] = SNOMED_CODES.get(cond_key, "")
-        for null_field in ["MapICD10SitCode", "MasterICD10SitCode",
-                           "MapSnomedCTSitCode", "MasterOPCS4SitCode",
-                           "MapOPCS4SitCode"]:
-            row[null_field] = ""
+        row["MasterSnomedCTSituationCode"] = SNOMED_CODES.get(cond_key, "")
         rows.append(row)
     return rows
 
@@ -562,9 +546,6 @@ def build_msd109(state):
         ("height_obs", str(s["height_cm"]), "height"),
         ("bp_systolic", str(sys_bp), "bp"),
         ("bp_diastolic", str(dia_bp), "bp"),
-        ("smoking_obs",
-         SNOMED_CODES["non_smoker_finding"] if s["smoking_status"] == "never"
-         else SNOMED_CODES["smoker_finding"], ""),
     ]
 
     for code_key, value, ucum_key in observations:
@@ -585,16 +566,10 @@ def build_msd109(state):
             "UCUMUnit": act.get("ucum", ""),
         }
         row.update(bp)
-        for null_field in ["MasterSnomedCTObsCode", "MapICD10ObsCode",
-                           "MasterICD10ObsCode", "MapSnomedCTObsCode",
-                           "MasterSnomedCTFindCode", "MapICD10FindCode",
-                           "MasterICD10FindCode", "MapSnomedCTFindCode"]:
-            row[null_field] = ""
         _set_master_snomed(row, act)
-        row["GestAgeCContactDate"] = gestational_age_days(s["lmp"], s["booking_date"]) or ""
         rows.append(row)
 
-    findings = []
+    findings = [k for k in [_smoking_finding_key(s["smoking_status"])] if k]
     if s["pre_eclampsia"]:
         findings.append("pre_eclampsia")
     if s["gdm"]:
@@ -604,7 +579,10 @@ def build_msd109(state):
         row_id = _next_id("MSD109")
         bp = boilerplate_d_fields("MSD109", row_id, s)
         act = _finding(cond_key)
-        find_date = _fmt_date(s["booking_date"] + timedelta(days=s["rng"].randint(14, 120)))
+        if cond_key in ("pre_eclampsia", "gdm"):
+            find_date = _fmt_date(s["booking_date"] + timedelta(days=s["rng"].randint(14, 120)))
+        else:
+            find_date = obs_date
         row = {
             "PregnancyID": f"PG{s['mother_id']:08d}",
             "LocalFetalID": f"FT{s['mother_id']:08d}0",
@@ -619,13 +597,7 @@ def build_msd109(state):
             "UCUMUnit": "",
         }
         row.update(bp)
-        for null_field in ["MasterSnomedCTObsCode", "MapICD10ObsCode",
-                           "MasterICD10ObsCode", "MapSnomedCTObsCode",
-                           "MasterSnomedCTFindCode", "MapICD10FindCode",
-                           "MasterICD10FindCode", "MapSnomedCTFindCode"]:
-            row[null_field] = ""
         _set_master_snomed(row, act)
-        row["GestAgeCContactDate"] = ""
         rows.append(row)
 
     return rows
@@ -703,15 +675,6 @@ def build_msd202(state):
             }
             row.update(bp)
 
-            for null_field in ["MasterSnomedCTProcCode", "MapICD10ProcCode",
-                               "MasterICD10ProcCode", "MapSnomedCTProcCode",
-                               "MasterOPCS4ProcCode", "MapOPCS4ProcCode",
-                               "MasterSnomedCTFindCode", "MapICD10FindCode",
-                               "MasterICD10FindCode", "MapSnomedCTFindCode",
-                               "MasterSnomedCTObsCode", "MapICD10ObsCode",
-                               "MasterICD10ObsCode", "MapSnomedCTObsCode",
-                               "SmokingStatusContact"]:
-                row[null_field] = ""
             _set_master_snomed(row, act)
             rows.append(row)
 
@@ -719,20 +682,20 @@ def build_msd202(state):
 
 
 def build_msd203(state):
-    """MSD203 Coded Scored Assessment (Contact)."""
+    """MSD203 Coded Scored Assessment (Contact) — attached to real MSD202 activity rows."""
     s = state
     rows = []
-    contact_count = len(s["antenatal_contacts"])
-    if contact_count == 0:
-        return rows
+    activities = s["built"]["MSD202"]
 
-    for ci in range(min(2, contact_count)):
-        if s["rng"].random() < 0.3:
+    for ci in range(2):
+        con_id = f"CC{s['mother_id']:08d}{ci:03d}"
+        con_acts = [a for a in activities if a["CareConID"] == con_id]
+        if not con_acts or s["rng"].random() < 0.3:
             continue
         row_id = _next_id("MSD203")
         bp = boilerplate_d_fields("MSD203", row_id, s)
         row = {
-            "CareActIDMother": f"CA{s['mother_id']:08d}{ci:03d}",
+            "CareActIDMother": con_acts[0]["CareActIDMother"],
             "ToolTypeSNOMED": SNOMED_CODES["phq9"],
             "Score": str(s["rng"].randint(0, 15)),
         }
@@ -843,6 +806,18 @@ def _labour_activities(state):
 
     acts.append(_procedure("third_stage_mgmt"))
 
+    # Intrapartum observations: one set before an elective CS, 2-3 sets in labour.
+    # Epidural is associated with a modest rise in maternal temperature.
+    n_sets = 1 if s["delivery_method"] == "7" else rng.randint(2, 3)
+    temp_mean = 36.9 + (0.4 if s["epidural"] else 0.0)
+    for _ in range(n_sets):
+        temp = round(_in_range("labour_temperature", rng.gauss(temp_mean, 0.3)), 1)
+        pulse = int(_in_range("labour_pulse", rng.gauss(85, 10)))
+        fhr = int(_in_range("labour_fetal_hr", rng.gauss(140, 10)))
+        acts.append(_obs("body_temperature", temp, "temperature"))
+        acts.append(_obs("pulse_rate", pulse, "heart_rate"))
+        acts.append(_obs("fetal_heart_rate", fhr, "heart_rate"))
+
     acts.append(_obs("blood_loss_obs", s["blood_loss_ml"], "blood_loss"))
 
     if s["delivery_method"] not in ("7", "8"):
@@ -890,20 +865,6 @@ def build_msd302(state):
         }
         row.update(bp)
 
-        for null_field in [
-            "MasterSnomedCTProcCode", "MapICD10ProcCode",
-            "MasterICD10ProcCode", "MapSnomedCTProcCode",
-            "MasterOPCS4ProcCode", "MapOPCS4ProcCode",
-            "MasterSnomedCTFindCode", "MapICD10FindCode",
-            "MasterICD10FindCode", "MapSnomedCTFindCode",
-            "MasterSnomedCTObsCode", "MapICD10ObsCode",
-            "MasterICD10ObsCode", "MapSnomedCTObsCode",
-            "Episiotomy", "LabourAnaesthesiaType",
-            "LabourInductionMethod", "MCIType",
-            "AROM", "OxytocinAdministeredInd",
-            "PostpartumBloodLoss",
-        ]:
-            row[null_field] = ""
         _set_master_snomed(row, act)
         rows.append(row)
 
@@ -1070,11 +1031,7 @@ def _build_neo_diag_rows(state, table_id, is_provisional=True):
                     "DiagDate": diag_date,
                 }
             row.update(bp)
-            row["MasterSnomedCTDiagCode"] = code
-            for null_field in ["MapICD10Code", "MasterICD10DiagCode",
-                               "MapSnomedCTCode", "MasterOPCS4ProcCode",
-                               "MapOPCS4ProcCode"]:
-                row[null_field] = ""
+            row["MasterSnomedCTProvDiagCode" if is_provisional else "MasterSnomedCTDiagCode"] = code
             rows.append(row)
     return rows
 
@@ -1136,17 +1093,6 @@ def build_msd405(state):
             }
             row.update(bp)
 
-            for null_field in [
-                "MasterSnomedCTProcCode", "MapICD10ProcCode",
-                "MasterICD10ProcCode", "MapSnomedCTProcCode",
-                "MasterOPCS4ProcCode", "MapOPCS4ProcCode",
-                "MasterSnomedCTFindCode", "MapICD10FindCode",
-                "MasterICD10FindCode", "MapSnomedCTFindCode",
-                "MasterSnomedCTObsCode", "MapICD10ObsCode",
-                "MasterICD10ObsCode", "MapSnomedCTObsCode",
-                "BirthWeight",
-            ]:
-                row[null_field] = ""
             _set_master_snomed(row, act)
             rows.append(row)
 
@@ -1154,7 +1100,7 @@ def build_msd405(state):
 
 
 def build_msd406(state):
-    """MSD406 Coded Scored Assessment (Baby)."""
+    """MSD406 Coded Scored Assessment (Baby) — attached to the baby's hearing-screen activity."""
     s = state
     rows = []
     for baby in s["babies"]:
@@ -1162,11 +1108,16 @@ def build_msd406(state):
             continue
         if s["rng"].random() > 0.4:
             continue
+        hearing = [a for a in s["built"]["MSD405"]
+                   if a["LPIDBaby"] == f"LB{baby['baby_id']:08d}"
+                   and a.get("ProcedureCode") == SNOMED_CODES["newborn_hearing"]]
+        if not hearing:
+            continue
 
         row_id = _next_id("MSD406")
         bp = baby_boilerplate_d_fields("MSD406", row_id, s, baby)
         row = {
-            "CareActIDBaby": f"CAB{baby['baby_id']:08d}{row_id:04d}",
+            "CareActIDBaby": hearing[0]["CareActIDBaby"],
             "ToolTypeSNOMED": SNOMED_CODES["newborn_hearing"],
             "Score": "1",
         }

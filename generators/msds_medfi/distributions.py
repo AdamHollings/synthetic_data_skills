@@ -38,6 +38,53 @@ GESTATION_PREECLAMPSIA_ADJUSTMENT = {
 }
 
 
+# --- Multiple pregnancy ---
+# Source: ONS Birth characteristics in England and Wales 2022 (birthcharacteristics2022.xlsx,
+# read 2026-12-07), Table 12: maternities with multiple births per 1,000 maternities by mother's age.
+# (upper age bound exclusive, rate)
+MULTIPLE_MATERNITY_RATE_BY_AGE = [
+    (20, 0.0075), (25, 0.0097), (30, 0.0127), (35, 0.0148),
+    (40, 0.0181), (45, 0.0208), (99, 0.0650),
+]
+# Same workbook, Table 15: 8,750 multiple maternities = 8,619 twins + 131 triplets or more.
+TRIPLET_SHARE_OF_MULTIPLE = 131 / 8750
+
+# Gestation of multiple live births. Band counts: ONS Infant mortality birth cohort tables 2022
+# (cim2022birthcohort.xlsx, read 2026-12-07), Table 8 (17,352 with known gestation).
+# Within-band week shares are an ASSUMPTION shaped by NICE NG137 1.9.9-1.9.10
+# (planned birth at 37 weeks DCDA, 36 weeks MCDA).
+_MULTIPLE_GESTATION_BANDS = [
+    (139, {22: 0.40, 23: 0.60}),
+    (438, {24: 0.20, 25: 0.23, 26: 0.27, 27: 0.30}),
+    (1140, {28: 0.19, 29: 0.22, 30: 0.27, 31: 0.32}),
+    (9097, {32: 0.08, 33: 0.11, 34: 0.18, 35: 0.25, 36: 0.38}),
+    (6531, {37: 0.75, 38: 0.20, 39: 0.04, 40: 0.007, 41: 0.003}),
+    (7, {42: 1.0}),
+]
+GESTATION_WEIGHTS_MULTIPLE = {
+    week: count * share for count, shares in _MULTIPLE_GESTATION_BANDS
+    for week, share in shares.items()
+}
+# NICE NG137 1.9.10 / 1.10.7: planned birth for triplets at 35 weeks.
+TRIPLET_MAX_GESTATION_WEEKS = 35
+
+# Birth weight of multiples = singleton weight-for-gestation x factor. Calibrated 2026-12-07 so the
+# band distribution matches ONS cim2022 Table 9 (multiple live births by birthweight): Hellinger 0.042.
+BIRTH_WEIGHT_MULTIPLE_FACTOR = 0.90
+
+# Mode of birth for twins (NICE NG137 1.10.1-1.10.4):
+# - first twin not cephalic -> caesarean
+# - 1.10.2: "more than a third of women who plan a vaginal birth go on to have a caesarean"
+TWIN_PLANNED_VAGINAL_TO_CS = 0.36
+# ASSUMPTION: share of eligible twin pregnancies (>= 32 weeks, first twin cephalic) with planned CS.
+# No national figure in the sources read; revisit with NMPA / MSDS twin data.
+TWIN_PLANNED_CS_SHARE = 0.45
+
+# ASSUMPTION: pre-eclampsia risk multiplier for multiple pregnancy. NICE NG133 lists multi-fetal
+# pregnancy as a moderate risk factor but gives no effect size.
+PRE_ECLAMPSIA_MULTIPLE_MULTIPLIER = 2.0
+
+
 # --- Presentation ---
 # Source: RCOG Green-top Guideline No. 20b; ONS
 PRESENTATION_BY_GESTATION = {
@@ -217,6 +264,8 @@ SNOMED_CODES = {
     "fetal_heart_rate": "249043002",      # Fetal heart rate
     "urine_protein": "167217005",         # Urine protein test
     "blood_loss_obs": "364332006",        # Blood loss
+    "body_temperature": "386725007",      # Body temperature
+    "pulse_rate": "78564009",             # Pulse rate
     # --- Baby observations ---
     "apgar_1min": "169895004",            # Apgar score at 1 minute
     "apgar_5min": "169909004",            # Apgar score at 5 minutes
@@ -293,6 +342,7 @@ UCUM_UNITS = {
     "heart_rate": "{beats}/min",
     "fundal_height": "cm",
     "head_circumference": "cm",
+    "temperature": "Cel",
 }
 
 # --- Delivery method -> SNOMED procedure code ---

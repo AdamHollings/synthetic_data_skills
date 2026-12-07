@@ -1,9 +1,9 @@
 """Ordered conditional sampling chain for MSDS medium-fidelity generation.
 
 Sampling order:
-  ethnicity -> age -> parity -> BMI -> smoking -> GDM -> pre-eclampsia ->
+  ethnicity -> age -> parity -> BMI -> plurality -> smoking -> GDM -> pre-eclampsia ->
   gestation -> presentation -> delivery_method -> onset_of_labour ->
-  blood_loss -> outcome -> n_babies -> baby details -> dates -> contacts
+  blood_loss -> outcome -> baby details -> dates -> contacts
 
 Each stage conditions on previous stages to produce clinically coherent records.
 """
@@ -18,6 +18,10 @@ from . import config
 from .distributions import (
     APGAR_1_OFFSET, APGAR_5_WEIGHTS_LIVE_PRETERM, APGAR_5_WEIGHTS_LIVE_TERM,
     BIRTH_WEIGHT_BY_GESTATION, BIRTH_WEIGHT_ETHNIC_ADJUSTMENT,
+    BIRTH_WEIGHT_MULTIPLE_FACTOR, GESTATION_WEIGHTS_MULTIPLE,
+    MULTIPLE_MATERNITY_RATE_BY_AGE, PRE_ECLAMPSIA_MULTIPLE_MULTIPLIER,
+    TRIPLET_MAX_GESTATION_WEEKS, TRIPLET_SHARE_OF_MULTIPLE,
+    TWIN_PLANNED_CS_SHARE, TWIN_PLANNED_VAGINAL_TO_CS,
     BLOOD_LOSS_PARAMS, BREASTFEEDING_WEIGHTS,
     DELIVERY_METHOD_TO_LOS_KEY, DELIVERY_METHOD_TO_ONSET_KEY,
     DISCH_REASON_WEIGHTS, GDM_EXTRA_CONTACT_WEEKS,
@@ -110,9 +114,19 @@ def _sample_gdm(rng, ethnic_group, bmi):
     return rng.random() < rate
 
 
-def _sample_pre_eclampsia(rng, ethnic_group, bmi, parity, age):
-    """Sample pre-eclampsia conditional on ethnicity, BMI, parity, age."""
+def _sample_plurality(rng, age):
+    """Number of babies, conditional on maternal age (ONS 2022 multiple-maternity rates)."""
+    rate = next(r for upper, r in MULTIPLE_MATERNITY_RATE_BY_AGE if age < upper)
+    if rng.random() >= rate:
+        return 1
+    return 3 if rng.random() < TRIPLET_SHARE_OF_MULTIPLE else 2
+
+
+def _sample_pre_eclampsia(rng, ethnic_group, bmi, parity, age, n_babies):
+    """Sample pre-eclampsia conditional on ethnicity, BMI, parity, age, plurality."""
     base_rate = PRE_ECLAMPSIA_RATE_BY_GROUP.get(ethnic_group, 0.028)
+    if n_babies > 1:
+        base_rate *= PRE_ECLAMPSIA_MULTIPLE_MULTIPLIER
     if parity == 0:
         base_rate *= 1.5
     if bmi >= 35:
@@ -127,9 +141,13 @@ def _sample_pre_eclampsia(rng, ethnic_group, bmi, parity, age):
     return rng.random() < rate
 
 
-def _sample_gestation(rng, gdm, pre_eclampsia):
-    """Sample gestation in weeks, conditional on GDM and pre-eclampsia."""
-    weights = dict(GESTATION_WEIGHTS)
+def _sample_gestation(rng, gdm, pre_eclampsia, n_babies):
+    """Sample gestation in weeks, conditional on plurality, GDM and pre-eclampsia."""
+    if n_babies == 1:
+        weights = dict(GESTATION_WEIGHTS)
+    else:
+        weights = {w: v for w, v in GESTATION_WEIGHTS_MULTIPLE.items()
+                   if n_babies == 2 or w <= TRIPLET_MAX_GESTATION_WEEKS}
     if gdm:
         for week, mult in GESTATION_GDM_ADJUSTMENT.items():
             if week in weights:
@@ -152,8 +170,21 @@ def _sample_presentation(rng, gestation_weeks):
     return weighted_choice(rng, weights)
 
 
+def _sample_delivery_method_multiple(rng, n_babies, presentation, gestation_weeks, singleton_args):
+    """Mode of birth for multiples per NICE NG137 section 1.10."""
+    if n_babies >= 3:  # 1.10.7
+        return "7" if gestation_weeks >= TRIPLET_MAX_GESTATION_WEEKS else "8"
+    if presentation != "01":  # 1.10.3-1.10.4: first twin not cephalic
+        return "7" if gestation_weeks >= 36 else "8"
+    if gestation_weeks >= 32 and rng.random() < TWIN_PLANNED_CS_SHARE:
+        return "7"
+    if rng.random() < TWIN_PLANNED_VAGINAL_TO_CS:  # 1.10.2
+        return "8"
+    return _sample_delivery_method(rng, *singleton_args, exclude_cs=True)
+
+
 def _sample_delivery_method(rng, ethnic_group, presentation, parity,
-                            previous_cs, pre_eclampsia, gestation_weeks):
+                            previous_cs, pre_eclampsia, gestation_weeks, exclude_cs=False):
     """Sample delivery method conditional on multiple factors.
 
     Adjustments are applied additively to log-odds to prevent runaway
@@ -162,6 +193,8 @@ def _sample_delivery_method(rng, ethnic_group, presentation, parity,
     base_weights = dict(
         DELIVERY_METHOD_BY_GROUP.get(ethnic_group, DELIVERY_METHOD_BY_GROUP["White"])
     )
+    if exclude_cs:
+        base_weights["7"] = base_weights["8"] = 0.0
 
     if presentation in ("02", "03"):
         base_weights["7"] *= 3.0
@@ -247,10 +280,11 @@ def _sample_baby(rng, baby_id, state):
 
     params = BIRTH_WEIGHT_BY_GESTATION.get(gestation_weeks,
                                             BIRTH_WEIGHT_BY_GESTATION[40])
+    factor = BIRTH_WEIGHT_MULTIPLE_FACTOR if state["n_babies"] > 1 else 1.0
     ethnic_adj = BIRTH_WEIGHT_ETHNIC_ADJUSTMENT.get(ethnic_group, 0)
     rc = RANGE_BY_FIELD["weight_g"]
     weight_g = int(sample_truncated_normal(
-        rng, params[0] + ethnic_adj, params[1], rc["min"], rc["max"]
+        rng, (params[0] + ethnic_adj) * factor, params[1] * factor, rc["min"], rc["max"]
     ))
 
     if outcome == "stillbirth":
@@ -323,7 +357,11 @@ def _generate_contacts(rng, state):
         for w in GDM_EXTRA_CONTACT_WEEKS:
             if w not in contact_weeks:
                 contact_weeks.append(w)
-        contact_weeks.sort()
+
+    # Fetal anomaly scan appointment at 18+0 to 20+6 weeks (NICE NG201; NHS FASP).
+    anomaly_week = rng.randint(18, 20)
+    contact_weeks.append(anomaly_week)
+    contact_weeks.sort()
 
     contacts = []
     for gest_week in contact_weeks:
@@ -338,6 +376,8 @@ def _generate_contacts(rng, state):
         contact_type = "antenatal"
         if gest_week <= 12:
             contact_type = "booking" if gest_week <= 10 else "dating_scan"
+        elif gest_week == anomaly_week:
+            contact_type = "anomaly_scan"
 
         contacts.append({
             "date": contact_date,
@@ -469,6 +509,9 @@ def build_state(mother_id, provider, master_seed):
     height_cm = round(sample_truncated_normal(rng, 164.0, 7.0, 140.0, 190.0), 1)
     weight_kg = round(bmi * (height_cm / 100) ** 2, 1)
 
+    # --- Plurality (conditional on age); shapes pre-eclampsia, gestation, mode of birth, weight ---
+    n_babies = _sample_plurality(rng, age)
+
     # --- Smoking ---
     smoking_status = weighted_choice(rng, SMOKING_WEIGHTS)
 
@@ -476,10 +519,10 @@ def build_state(mother_id, provider, master_seed):
     gdm = _sample_gdm(rng, ethnic_group, bmi)
 
     # --- Pre-eclampsia (conditional on ethnicity, BMI, parity, age) ---
-    pre_eclampsia = _sample_pre_eclampsia(rng, ethnic_group, bmi, parity, age)
+    pre_eclampsia = _sample_pre_eclampsia(rng, ethnic_group, bmi, parity, age, n_babies)
 
-    # --- Gestation (conditional on GDM, pre-eclampsia) ---
-    gestation_weeks, gestation_extra_days = _sample_gestation(rng, gdm, pre_eclampsia)
+    # --- Gestation (conditional on plurality, GDM, pre-eclampsia) ---
+    gestation_weeks, gestation_extra_days = _sample_gestation(rng, gdm, pre_eclampsia, n_babies)
     rc = RANGE_BY_FIELD["gestation_days"]
     gestation_days = clamp(gestation_weeks * 7 + gestation_extra_days, rc["min"], rc["max"])
 
@@ -487,10 +530,12 @@ def build_state(mother_id, provider, master_seed):
     presentation = _sample_presentation(rng, gestation_weeks)
 
     # --- Delivery method (conditional on ethnicity, presentation, parity, etc.) ---
-    delivery_method = _sample_delivery_method(
-        rng, ethnic_group, presentation, parity,
-        previous_cs, pre_eclampsia, gestation_weeks
-    )
+    singleton_args = (ethnic_group, presentation, parity, previous_cs, pre_eclampsia, gestation_weeks)
+    if n_babies == 1:
+        delivery_method = _sample_delivery_method(rng, *singleton_args)
+    else:
+        delivery_method = _sample_delivery_method_multiple(
+            rng, n_babies, presentation, gestation_weeks, singleton_args)
 
     # --- Onset of labour (conditional on delivery method) ---
     onset = _sample_onset(rng, delivery_method)
@@ -537,15 +582,6 @@ def build_state(mother_id, provider, master_seed):
         setting_intra = "01"
     if delivery_method == "8" and setting_intra == "04":
         setting_intra = "01"
-
-    # Number of babies
-    r = rng.random()
-    if r < config.TRIPLET_RATE:
-        n_babies = 3
-    elif r < config.TRIPLET_RATE + config.TWIN_RATE:
-        n_babies = 2
-    else:
-        n_babies = 1
 
     state = {
         "mother_id": mother_id,

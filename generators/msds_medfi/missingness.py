@@ -21,18 +21,9 @@ CLUSTER_FIELD_MAP = {
         "EmploymentStatusMother", "EmploymentStatusPartner",
         "SupportStatusIndMother",
     },
-    "observations": {
-        "ObsValue", "ObsScheme", "ObsCode",
-        "FindingValue", "FindingScheme", "FindingCode",
-    },
     "contact_detail": {
         "Medium", "AttendCode", "LocCode",
         "ConsultType", "CCSubject",
-    },
-    "clinical_coding": {
-        "ProvDiag", "Diag", "PrevDiag", "Situation",
-        "DiagScheme", "ProcedureCode", "ProcedureScheme",
-        "SituationScheme",
     },
     "baby_detail": {
         "BabyFirstFeedIndCode", "SkinToSkinContact1HourInd",
@@ -66,6 +57,7 @@ def apply_missingness(rows, provider, rng, excluded_fields=None):
     if excluded_fields is None:
         excluded_fields = set()
 
+    obs_completeness = provider.completeness.get("observations", 1.0)
     for row in rows:
         for field_name in list(row.keys()):
             if field_name in excluded_fields:
@@ -79,7 +71,21 @@ def apply_missingness(rows, provider, rng, excluded_fields=None):
             if rng.random() > completeness:
                 row[field_name] = ""
 
+        # A coded entry's code and scheme are never blanked; value and unit go missing together.
+        if row.get("ObsValue") and rng.random() > obs_completeness:
+            row["ObsValue"] = ""
+            row["UCUMUnit"] = ""
+
     return rows
+
+
+ROW_DROP_TABLES = {"MSD202", "MSD405"}
+
+
+def drop_activity_rows(rows, provider, rng):
+    """Drop whole coded activity rows to model under-recording."""
+    keep = provider.completeness.get("clinical_coding", 1.0)
+    return [r for r in rows if rng.random() <= keep]
 
 
 # M-mandation fields that must NEVER be missing (across all tables)

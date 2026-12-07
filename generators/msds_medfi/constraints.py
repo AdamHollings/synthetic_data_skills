@@ -107,6 +107,42 @@ RANGE_CONSTRAINTS = [
         "source": "WHO newborn measurement standards",
         "test_description": "Head circumference within 24.0-42.0cm",
     },
+    {
+        "id": "RC09",
+        "field": "labour_temperature",
+        "output_field": None,
+        "table": None,
+        "min": 35.5,
+        "max": 40.0,
+        "unit": "Cel",
+        "action": "clamp",
+        "source": "NICE NG235 intrapartum care: maternal observations",
+        "test_description": "Maternal temperature in labour within 35.5-40.0 Cel",
+    },
+    {
+        "id": "RC10",
+        "field": "labour_pulse",
+        "output_field": None,
+        "table": None,
+        "min": 50,
+        "max": 150,
+        "unit": "/min",
+        "action": "clamp",
+        "source": "NICE NG235 intrapartum care: maternal observations",
+        "test_description": "Maternal pulse in labour within 50-150 /min",
+    },
+    {
+        "id": "RC11",
+        "field": "labour_fetal_hr",
+        "output_field": None,
+        "table": None,
+        "min": 100,
+        "max": 180,
+        "unit": "/min",
+        "action": "clamp",
+        "source": "NICE NG235 intrapartum care: fetal heart rate baseline 110-160",
+        "test_description": "Fetal heart rate in labour within 100-180 /min",
+    },
 ]
 
 # ---------------------------------------------------------------------------
@@ -259,40 +295,57 @@ MISSINGNESS_TARGETS = [
 # ---------------------------------------------------------------------------
 # FK constraints
 # ---------------------------------------------------------------------------
-FK_CONSTRAINTS = [
-    {
-        "id": "FK01",
-        "child_table": "MSD101",
-        "child_field": "LPIDMother",
-        "parent_table": "MSD001",
-        "parent_field": "LPIDMother",
-        "test_description": "MSD101.LPIDMother -> MSD001.LPIDMother (no orphans)",
-    },
-    {
-        "id": "FK02",
-        "child_table": "MSD301",
-        "child_field": "PregnancyID",
-        "parent_table": "MSD101",
-        "parent_field": "PregnancyID",
-        "test_description": "MSD301.PregnancyID -> MSD101.PregnancyID (no orphans)",
-    },
-    {
-        "id": "FK03",
-        "child_table": "MSD401",
-        "child_field": "LabourDeliveryID",
-        "parent_table": "MSD301",
-        "parent_field": "LabourDeliveryID",
-        "test_description": "MSD401.LabourDeliveryID -> MSD301.LabourDeliveryID (no orphans)",
-    },
-    {
-        "id": "FK04",
-        "child_table": "MSD501",
-        "child_field": "PregnancyID",
-        "parent_table": "MSD101",
-        "parent_field": "PregnancyID",
-        "test_description": "MSD501.PregnancyID -> MSD101.PregnancyID (no orphans)",
-    },
+# Every parent-child link in the generated tables: (child, parent, key).
+# The key has the same name in child and parent.
+TABLE_LINKS = [
+    ("MSD002", "MSD001", "LPIDMother"),
+    ("MSD003", "MSD001", "LPIDMother"),
+    ("MSD004", "MSD001", "LPIDMother"),
+    ("MSD101", "MSD001", "LPIDMother"),
+    ("MSD102", "MSD101", "PregnancyID"),
+    ("MSD103", "MSD101", "PregnancyID"),
+    ("MSD104", "MSD101", "PregnancyID"),
+    ("MSD105", "MSD101", "PregnancyID"),
+    ("MSD106", "MSD101", "PregnancyID"),
+    ("MSD107", "MSD101", "PregnancyID"),
+    ("MSD108", "MSD101", "PregnancyID"),
+    ("MSD109", "MSD101", "PregnancyID"),
+    ("MSD201", "MSD101", "PregnancyID"),
+    ("MSD202", "MSD201", "CareConID"),
+    ("MSD203", "MSD202", "CareActIDMother"),
+    ("MSD301", "MSD101", "PregnancyID"),
+    ("MSD302", "MSD301", "LabourDeliveryID"),
+    ("MSD401", "MSD301", "LabourDeliveryID"),
+    ("MSD402", "MSD401", "LPIDBaby"),
+    ("MSD403", "MSD401", "LPIDBaby"),
+    ("MSD404", "MSD401", "LPIDBaby"),
+    ("MSD405", "MSD401", "LPIDBaby"),
+    ("MSD406", "MSD405", "CareActIDBaby"),
+    ("MSD501", "MSD101", "PregnancyID"),
+    ("MSD502", "MSD501", "HospProvSpellNum"),
+    ("MSD503", "MSD501", "HospProvSpellNum"),
+    ("MSD504", "MSD501", "HospProvSpellNum"),
 ]
+
+_LEGACY_FK_IDS = {("MSD101", "MSD001"): "FK01", ("MSD301", "MSD101"): "FK02",
+                  ("MSD401", "MSD301"): "FK03", ("MSD501", "MSD101"): "FK04"}
+
+
+def _fk_constraints():
+    out, n = [], 5
+    for child, parent, key in TABLE_LINKS:
+        fk_id = _LEGACY_FK_IDS.get((child, parent))
+        if fk_id is None:
+            fk_id, n = f"FK{n:02d}", n + 1
+        out.append({
+            "id": fk_id, "child_table": child, "child_field": key,
+            "parent_table": parent, "parent_field": key,
+            "test_description": f"{child}.{key} -> {parent}.{key} (no orphans)",
+        })
+    return out
+
+
+FK_CONSTRAINTS = _fk_constraints()
 
 
 # ---------------------------------------------------------------------------

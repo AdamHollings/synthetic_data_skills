@@ -17,7 +17,8 @@ from pathlib import Path
 from tqdm import tqdm
 
 from . import config
-from .missingness import MANDATORY_FIELDS, apply_missingness
+from .missingness import (MANDATORY_FIELDS, ROW_DROP_TABLES, apply_missingness,
+                          drop_activity_rows)
 from .providers import assign_providers, generate_providers
 from .state_builder import build_state
 from .table_builders import (
@@ -47,6 +48,18 @@ def ensure_all_columns(rows, field_names):
             if field not in row:
                 row[field] = ""
     return rows
+
+
+def check_unknown_keys(table_data, schema):
+    """Fail if any builder wrote a key that is not a TOS column (DictWriter would drop it silently)."""
+    problems = []
+    for table_id, rows in table_data.items():
+        allowed = set(get_table_fields(schema, table_id) or [])
+        unknown = set().union(*rows) - allowed if rows else set()
+        if unknown:
+            problems.append(f"  {table_id}: {sorted(unknown)}")
+    if problems:
+        raise ValueError("Row keys not in TOS schema:\n" + "\n".join(problems))
 
 
 def write_csv(path, rows, field_names):
@@ -234,9 +247,13 @@ def main():
     for mother_id in tqdm(range(n_mothers), desc="Mothers", unit="rec"):
         provider = provider_assignments[mother_id]
         state = build_state(mother_id, provider, seed)
+        state["built"] = {}
 
         for table_id, builder in TABLE_BUILDERS.items():
             rows = builder(state)
+            if table_id in ROW_DROP_TABLES:
+                rows = drop_activity_rows(rows, provider, state["rng"])
+            state["built"][table_id] = rows
             if rows:
                 apply_missingness(rows, provider, state["rng"],
                                   excluded_fields=MANDATORY_FIELDS)
@@ -252,14 +269,8 @@ def main():
     print("Building MSD901 staff records...")
     table_data["MSD901"] = build_msd901(providers, seed)
 
-    # 8. Update MSD000 row counts
-    if table_data["MSD000"]:
-        for table_id, rows in table_data.items():
-            count_field = f"RowCount{table_id}"
-            if count_field in table_data["MSD000"][0]:
-                table_data["MSD000"][0][count_field] = str(len(rows))
-
-    # 9. Write CSVs
+    # 8. Write CSVs
+    check_unknown_keys(table_data, schema)
     print(f"\nWriting CSVs to {output_dir}/...")
     tables_to_write = sorted(set(list(table_data.keys()) +
                                   [t for t in schema["tables"] if t not in ("MSD601", "MSD602")]))

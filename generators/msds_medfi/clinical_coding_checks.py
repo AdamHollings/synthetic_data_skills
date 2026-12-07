@@ -44,8 +44,8 @@ SCHEME_CODE_PAIRS = [
 
 MASTER_SNOMED_MAP = {
     "ObsScheme": ("03", "MasterSnomedCTObsCode", "ObsCode"),
-    "FindingScheme": ("04", "MasterSnomedCTFindCode", "FindingCode"),
-    "ProcedureScheme": ("06", "MasterSnomedCTProcCode", "ProcedureCode"),
+    "FindingScheme": ("04", "MasterSnomedCTFindingCode", "FindingCode"),
+    "ProcedureScheme": ("06", "MasterSnomedCTProcedureCode", "ProcedureCode"),
 }
 
 
@@ -84,10 +84,10 @@ def check_cc01_coded_population(data_dir):
             if any(row.get(f, "") != "" for f in fields):
                 any_coded += 1
         rate = any_coded / len(rows)
-        rag = "GREEN" if rate > 0.90 else "AMBER" if rate > 0.50 else "RED"
+        rag = "GREEN" if rate >= 0.99 else "AMBER" if rate > 0.50 else "RED"
         results.append(_make_result(
-            f"CC01_{table}", "L3", "Clinical coding",
-            f"{table}: rows with at least one coded entry (Green >90%)",
+            f"CC01_{table}", "L3", f"Coding: {table} coded rows",
+            f"{table}: rows with at least one coded entry (Green >=99%)",
             "coded_population_rate", round(rate, 4), rag,
             f"{any_coded}/{len(rows)} rows ({rate:.1%})",
             "TOS v2.0.31 coded clinical entry pattern",
@@ -105,7 +105,7 @@ def check_cc01_coded_population(data_dir):
         rate = populated / len(rows)
         rag = "GREEN" if rate > 0.95 else "AMBER" if rate > 0.50 else "RED"
         results.append(_make_result(
-            f"CC01_{table}_{field}", "L3", "Clinical coding",
+            f"CC01_{table}_{field}", "L3", f"Coding: {table}.{field}",
             f"{table}.{field} population (Green >95%)",
             "field_population_rate", round(rate, 4), rag,
             f"{populated}/{len(rows)} rows ({rate:.1%})",
@@ -134,7 +134,7 @@ def check_cc02_scheme_code_consistency(data_dir):
                     violations += 1
         rag = "GREEN" if violations == 0 else "AMBER" if violations < 10 else "RED"
         results.append(_make_result(
-            f"CC02_{table}", "L3", "Clinical coding",
+            f"CC02_{table}", "L3", f"Coding: {table} scheme/code",
             f"{table}: scheme-code field consistency (Green = 0 violations)",
             "violations", violations, rag,
             f"{violations} rows with scheme/code mismatch",
@@ -160,7 +160,7 @@ def check_cc03_ucum_presence(data_dir):
         rate = 1.0 - (missing_ucum / len(obs_rows)) if obs_rows else 1.0
         rag = "GREEN" if missing_ucum == 0 else "AMBER" if missing_ucum < 10 else "RED"
         results.append(_make_result(
-            f"CC03_{table}", "L3", "Clinical coding",
+            f"CC03_{table}", "L3", f"Coding: {table} UCUM units",
             f"{table}: UCUM unit present for numeric observations (Green = 0 missing)",
             "ucum_coverage", round(rate, 4), rag,
             f"{missing_ucum}/{len(obs_rows)} observation rows missing UCUMUnit",
@@ -187,7 +187,7 @@ def check_cc04_snomed_api(data_dir):
 
     if not all_codes:
         return [_make_result(
-            "CC04", "L0", "Clinical coding",
+            "CC04", "L0", "Coding: SNOMED validity",
             "SNOMED code validation via NHS ontology FHIR API",
             "codes_checked", 0, "AMBER",
             "No SNOMED codes found in dataset",
@@ -239,7 +239,7 @@ def check_cc04_snomed_api(data_dir):
                     f"{len(all_codes) - len(unknown_codes)}/{len(all_codes)} match generator lookup.")
 
     return [_make_result(
-        "CC04", "L0", "Clinical coding",
+        "CC04", "L0", "Coding: SNOMED validity",
         "SNOMED code validation via NHS ontology FHIR API",
         "unique_codes", len(all_codes), rag,
         evidence,
@@ -265,7 +265,7 @@ def check_cc05_code_variety(data_dir):
         n_distinct = len(set(populated))
         rag = "GREEN" if n_distinct >= 3 else "AMBER" if n_distinct >= 2 else "RED"
         results.append(_make_result(
-            f"CC05_{table}_{field}", "L3", "Clinical coding",
+            f"CC05_{table}_{field}", "L3", f"Coding: {table}.{field} variety",
             f"{table}.{field} code variety (Green >= 3 distinct)",
             "distinct_codes", n_distinct, rag,
             f"{n_distinct} distinct codes in {len(populated)} populated rows",
@@ -287,14 +287,16 @@ def check_cc06_clinical_coherence(data_dir):
         msd301 = _load_csv(msd301_path)
         msd302 = _load_csv(msd302_path)
 
-        cs_deliveries = sum(1 for r in msd301 if r.get("DeliveryMethodCode", "") in ("7", "8"))
-        cs_procedures = sum(1 for r in msd302
-                           if r.get("ProcedureCode", "") == SNOMED_CODES.get("cs_procedure", ""))
+        # Delivery method is recorded per baby (MSD401); compare per labour.
+        cs_deliveries = len({r["LabourDeliveryID"] for r in _load_csv(data_dir / "MSD401.csv")
+                             if r.get("DeliveryMethodCode", "") in ("7", "8")})
+        cs_procedures = len({r["LabourDeliveryID"] for r in msd302
+                             if r.get("ProcedureCode", "") == SNOMED_CODES["cs_procedure"]})
         if cs_deliveries > 0:
             ratio = cs_procedures / cs_deliveries
             rag = "GREEN" if 0.95 <= ratio <= 1.05 else "AMBER" if 0.80 <= ratio <= 1.20 else "RED"
             results.append(_make_result(
-                "CC06_cs_match", "L3", "Clinical coherence",
+                "CC06_cs_match", "L3", "Coherence: CS procedures",
                 "CS procedure count matches CS delivery count (Green +-5%)",
                 "ratio", round(ratio, 3), rag,
                 f"{cs_procedures} CS procedures vs {cs_deliveries} CS deliveries (ratio {ratio:.3f})",
@@ -308,27 +310,36 @@ def check_cc06_clinical_coherence(data_dir):
             epi_rate = epidural_count / total_deliveries
             rag = "GREEN" if 0.20 <= epi_rate <= 0.50 else "AMBER" if 0.10 <= epi_rate <= 0.60 else "RED"
             results.append(_make_result(
-                "CC06_epidural", "L3", "Clinical coherence",
+                "CC06_epidural", "L3", "Coherence: epidural rate",
                 "Epidural rate plausible (Green 20-50%)",
                 "epidural_rate", round(epi_rate, 3), rag,
                 f"{epidural_count}/{total_deliveries} ({epi_rate:.1%})",
                 "NHS Maternity Statistics ~38% epidural rate",
             ))
 
-    if msd109_path.exists():
+    msd101_path = data_dir / "MSD101.csv"
+    if msd109_path.exists() and msd101_path.exists():
         msd109 = _load_csv(msd109_path)
-        pe_findings = sum(1 for r in msd109
-                         if r.get("FindingCode", "") == SNOMED_CODES.get("pre_eclampsia", ""))
-        unique_mothers = len(set(r.get("LPIDMother", "") for r in msd109))
-        if unique_mothers > 0:
-            pe_rate = pe_findings / unique_mothers
-            rag = "GREEN" if 0.015 <= pe_rate <= 0.06 else "AMBER" if 0.005 <= pe_rate <= 0.10 else "RED"
+        n_preg = len({r["PregnancyID"] for r in _load_csv(msd101_path)})
+        finding_checks = [
+            ("CC06_preeclampsia", "pre_eclampsia", "Coherence: pre-eclampsia rate",
+             (0.015, 0.06), (0.005, 0.10), "NICE NG133 pre-eclampsia 2.5-4%"),
+            ("CC06_gdm", "gdm", "Coherence: GDM rate",
+             (0.03, 0.10), (0.015, 0.15), "Falconer et al. BMJ 2024; NICE NG3: 4-11% by ethnicity"),
+        ]
+        for cid, key, scope, green, amber, source in finding_checks:
+            pregs = {r["PregnancyID"] for r in msd109
+                     if r.get("FindingCode", "") == SNOMED_CODES[key]}
+            rate = len(pregs) / n_preg if n_preg else 0.0
+            rag = ("GREEN" if green[0] <= rate <= green[1]
+                   else "AMBER" if amber[0] <= rate <= amber[1] else "RED")
             results.append(_make_result(
-                "CC06_preeclampsia", "L3", "Clinical coherence",
-                "Pre-eclampsia finding rate plausible (Green 1.5-6%)",
-                "pe_finding_rate", round(pe_rate, 4), rag,
-                f"{pe_findings}/{unique_mothers} mothers ({pe_rate:.1%})",
-                "NICE NG133 pre-eclampsia 2.5-4%",
+                cid, "L3", scope,
+                f"MSD109 {key.replace('_', ' ')} finding rate per pregnancy "
+                f"(Green {green[0]:.1%}-{green[1]:.0%})",
+                "finding_rate", round(rate, 4), rag,
+                f"{len(pregs)}/{n_preg} pregnancies ({rate:.1%})",
+                source,
             ))
 
     if msd202_path.exists():
@@ -346,7 +357,7 @@ def check_cc06_clinical_coherence(data_dir):
                 rate = out_of_range / len(bp_values)
                 rag = "GREEN" if rate < 0.01 else "AMBER" if rate < 0.05 else "RED"
                 results.append(_make_result(
-                    "CC06_bp_range", "L3", "Clinical coherence",
+                    "CC06_bp_range", "L3", "Coherence: systolic BP range",
                     "Systolic BP values in clinical range 80-200 (Green <1% out of range)",
                     "out_of_range_rate", round(rate, 4), rag,
                     f"{out_of_range}/{len(bp_values)} out of range ({rate:.1%})",
@@ -360,6 +371,7 @@ def check_cc07_master_snomed(data_dir):
     """CC07: MasterSnomedCT* populated when scheme=SNOMED."""
     results = []
     checks = [
+        ("MSD109", MASTER_SNOMED_MAP),
         ("MSD202", MASTER_SNOMED_MAP),
         ("MSD302", MASTER_SNOMED_MAP),
         ("MSD405", MASTER_SNOMED_MAP),
@@ -382,7 +394,7 @@ def check_cc07_master_snomed(data_dir):
         rate = 1.0 - (violations / total_checked) if total_checked > 0 else 1.0
         rag = "GREEN" if violations == 0 else "AMBER" if violations < 10 else "RED"
         results.append(_make_result(
-            f"CC07_{table}", "L3", "Clinical coding",
+            f"CC07_{table}", "L3", f"Coding: {table} Master*",
             f"{table}: MasterSnomedCT* populated when scheme=SNOMED (Green = 0 violations)",
             "master_snomed_rate", round(rate, 4), rag,
             f"{violations}/{total_checked} missing MasterSnomedCT* ({rate:.1%} complete)",
@@ -402,7 +414,7 @@ def check_cc08_msd108_scheme(data_dir):
     total = sum(1 for r in rows if r.get("SituationScheme", "") != "")
     rag = "GREEN" if wrong == 0 else "RED"
     return [_make_result(
-        "CC08", "L3", "Clinical coding",
+        "CC08", "L3", "Coding: MSD108 scheme",
         "MSD108.SituationScheme = '04' (SNOMED CT) for all rows",
         "violations", wrong, rag,
         f"{wrong}/{total} rows with wrong scheme" if wrong else f"All {total} rows use scheme '04'",

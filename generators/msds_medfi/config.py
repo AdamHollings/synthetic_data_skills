@@ -16,7 +16,4 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 SCHEMA_PATH = ROOT / "schemas" / "msds_v2.0.31.json"
 OUTPUT_DIR = ROOT / "data" / "msds_medfi"
 
-TWIN_RATE = 0.025
-TRIPLET_RATE = 0.001
-
 EFFECTIVE_FROM = "2025-04-15T09:00:00"

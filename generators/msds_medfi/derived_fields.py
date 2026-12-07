@@ -136,6 +136,9 @@ def meridian(dt):
     return None
 
 
+MOTHER_LEVEL_TABLES = {"MSD001", "MSD002", "MSD003", "MSD004"}
+
+
 def boilerplate_d_fields(table_id, row_id, state, record_number=None):
     """Generate the standard boilerplate D fields present in every table."""
     nhs_num = state.get("nhs_number", "")
@@ -146,7 +149,7 @@ def boilerplate_d_fields(table_id, row_id, state, record_number=None):
     preg_id_raw = f"{nhs_num}-{state['booking_date'].isoformat()}"
     uniq_preg_id = hashlib.sha256(preg_id_raw.encode()).hexdigest()[:16].upper()
 
-    return {
+    fields = {
         f"{table_id}_ID": str(row_id),
         "OrgCodeProvider": org_code,
         "RecordNumber": str(record_number if record_number is not None else row_id),
@@ -157,6 +160,9 @@ def boilerplate_d_fields(table_id, row_id, state, record_number=None):
         "RPEndDate": config.REPORTING_PERIOD_END,
         "Effective_From": config.EFFECTIVE_FROM,
     }
+    if table_id in MOTHER_LEVEL_TABLES:  # person-level tables have no pregnancy key
+        del fields["UniqPregID"]
+    return fields
 
 
 def baby_boilerplate_d_fields(table_id, row_id, state, baby, record_number=None):
