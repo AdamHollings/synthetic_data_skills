@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MSDS Coded Clinical Events — Distribution Analysis</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1:      #ffffff;
+    --surface-2:      #f5f5f5;
+    --text-primary:   #191919;
+    --text-secondary: #666666;
+    --text-tertiary:  #999999;
+    --border:         #e0e0e0;
+    --series-1:       #257de0;
+    --series-2:       #f47230;
+    --series-3:       #00b894;
+    --series-4:       #f2a600;
+    --series-5:       #ee7fac;
+    --series-6:       #008a17;
+    --series-obs:     #257de0;
+    --series-find:    #f47230;
+    --series-proc:    #00b894;
+    --seq-100:        #d4e5f9;
+    --seq-300:        #6eadef;
+    --seq-500:        #257de0;
+    --seq-700:        #164b87;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1:      #191919;
+      --surface-2:      #242424;
+      --text-primary:   #efefef;
+      --text-secondary: #9c9c9c;
+      --text-tertiary:  #666666;
+      --border:         #333333;
+      --series-1:       #338ced;
+      --series-2:       #e76624;
+      --series-3:       #00a888;
+      --series-4:       #d28e05;
+      --series-5:       #e24d8b;
+      --series-6:       #0aac23;
+      --series-obs:     #338ced;
+      --series-find:    #e76624;
+      --series-proc:    #00a888;
+      --seq-100:        #1a2d44;
+      --seq-300:        #1e5a9e;
+      --seq-500:        #338ced;
+      --seq-700:        #8dc2f7;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-1:      #191919;
+    --surface-2:      #242424;
+    --text-primary:   #efefef;
+    --text-secondary: #9c9c9c;
+    --text-tertiary:  #666666;
+    --border:         #333333;
+    --series-1:       #338ced;
+    --series-2:       #e76624;
+    --series-3:       #00a888;
+    --series-4:       #d28e05;
+    --series-5:       #e24d8b;
+    --series-6:       #0aac23;
+    --series-obs:     #338ced;
+    --series-find:    #e76624;
+    --series-proc:    #00a888;
+    --seq-100:        #1a2d44;
+    --seq-300:        #1e5a9e;
+    --seq-500:        #338ced;
+    --seq-700:        #8dc2f7;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    background: var(--surface-1);
+    color: var(--text-primary);
+    line-height: 1.5;
+    padding: 2rem;
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+
+  h1 { font-size: 1.5rem; font-weight: 600; margin-bottom: 0.25rem; }
+  .subtitle { color: var(--text-secondary); font-size: 0.875rem; margin-bottom: 2rem; }
+
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 1rem;
+    margin-bottom: 2.5rem;
+  }
+  .stat-tile {
+    background: var(--surface-2);
+    border-radius: 8px;
+    padding: 1rem 1.25rem;
+  }
+  .stat-tile .label { font-size: 0.75rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat-tile .value { font-size: 1.75rem; font-weight: 600; line-height: 1.2; }
+  .stat-tile .detail { font-size: 0.75rem; color: var(--text-tertiary); margin-top: 0.125rem; }
+
+  .card {
+    background: var(--surface-2);
+    border-radius: 8px;
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
+  }
+  .card h2 { font-size: 1rem; font-weight: 600; margin-bottom: 0.25rem; }
+  .card .card-sub { font-size: 0.8125rem; color: var(--text-secondary); margin-bottom: 1.25rem; }
+
+  /* Ranked horizontal bar chart */
+  .bar-chart { display: flex; flex-direction: column; gap: 2px; }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 220px 1fr 70px;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    position: relative;
+  }
+  .bar-row .bar-label {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bar-row .bar-track { height: 20px; position: relative; }
+  .bar-row .bar-fill {
+    height: 100%;
+    border-radius: 0 4px 4px 0;
+    min-width: 2px;
+    position: relative;
+  }
+  .bar-row .bar-fill:hover { filter: brightness(1.15); }
+  .bar-row .bar-value {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Legend */
+  .legend {
+    display: flex;
+    gap: 1rem;
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+  .legend-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  /* Summary table */
+  table.summary {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+  }
+  table.summary th {
+    text-align: left;
+    font-weight: 600;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 2px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  table.summary th.num { text-align: right; }
+  table.summary td {
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  table.summary td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  table.summary tr:hover td { background: var(--surface-2); }
+
+  .tooltip {
+    display: none;
+    position: fixed;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.75rem;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+    pointer-events: none;
+    z-index: 100;
+    max-width: 320px;
+  }
+  .tooltip .tt-value { font-weight: 600; color: var(--text-primary); }
+  .tooltip .tt-label { color: var(--text-secondary); }
+
+  .section-gap { margin-top: 2.5rem; }
+</style>
+</head>
+<body class="viz-root">
+
+<h1>MSDS Coded Clinical Events</h1>
+<p class="subtitle">Distribution of SNOMED-coded observations, findings and procedures across generated MSDS v2.0 tables (__COHORT__)</p>
+
+<div class="kpi-row" id="kpi-row"></div>
+
+<div id="charts"></div>
+
+<div class="section-gap">
+  <h2 style="font-size:1rem; font-weight:600; margin-bottom:0.75rem;">Summary: coded field population by table</h2>
+  <table class="summary" id="summary-table">
+    <thead>
+      <tr>
+        <th>Table</th>
+        <th>Description</th>
+        <th class="num">Total rows</th>
+        <th class="num">Rows with coded entry</th>
+        <th class="num">Population rate</th>
+        <th class="num">Distinct codes</th>
+      </tr>
+    </thead>
+    <tbody id="summary-body"></tbody>
+  </table>
+</div>
+
+<div class="tooltip" id="tooltip">
+  <div class="tt-value" id="tt-value"></div>
+  <div class="tt-label" id="tt-label"></div>
+</div>
+
+<script>
+const SNOMED_LABELS = {
+  "271649006": "Systolic BP",
+  "271650006": "Diastolic BP",
+  "27113001":  "Body weight",
+  "249043002": "Fetal heart rate",
+  "249016007": "Fundal height",
+  "60621009":  "BMI",
+  "50373000":  "Body height",
+  "229819007": "Tobacco use",
+  "160573003": "Alcohol intake",
+  "364332006": "Blood loss",
+  "364589006": "Birth weight",
+  "169895004": "Apgar at 1 min",
+  "169909004": "Apgar at 5 min",
+  "363812007": "Head circumference",
+  "167217005": "Urine protein",
+  "266919005": "Never smoked",
+  "77176002":  "Smoker",
+  "8517006":   "Ex-smoker",
+  "105542008": "Non-drinker",
+  "268445003": "Dating scan",
+  "268447006": "Anomaly scan",
+  "113091000": "Glucose tolerance test",
+  "68027007":  "Anti-D prophylaxis",
+  "11466000":  "Caesarean section",
+  "302383004": "Forceps delivery",
+  "61586001":  "Vacuum extraction",
+  "85548006":  "Episiotomy",
+  "231249005": "Epidural",
+  "231261002": "Spinal anaesthesia",
+  "236958009": "Induction of labour",
+  "237001001": "ARM",
+  "265073004": "Oxytocin augmentation",
+  "236974004": "Active 3rd stage mgmt",
+  "169826009": "Meconium-stained liquor",
+  "199916005": "1st degree tear",
+  "199925004": "2nd degree tear",
+  "289854001": "Perineum intact",
+  "14466009":  "Vitamin K",
+  "417491009": "Hearing screening",
+  "428447008": "Blood spot screening",
+  "42284007":  "BCG vaccination",
+  "713535002": "Domestic abuse screen",
+  "160903007": "Full-time employment",
+  "266964009": "Unemployment",
+  "266935003": "Housing problem",
+  "228366006": "Substance misuse",
+  "387712008": "Neonatal jaundice",
+  "367494004": "Prematurity",
+  "276610007": "Low birth weight",
+  "46775006":  "Respiratory distress",
+  "206596003": "Neonatal hypoglycemia",
+  "11687002":  "GDM",
+  "398254007": "Pre-eclampsia",
+  "386725007": "Body temperature",
+  "78564009":  "Pulse rate",
+};
+
+function label(code) {
+  return SNOMED_LABELS[code] || code;
+}
+
+function fmt(n) {
+  return n.toLocaleString("en-GB");
+}
+
+function pct(n, total) {
+  return (n / total * 100).toFixed(1) + "%";
+}
+
+// --- DATA ---
+const DATA = __DATA__;
+
+const COLORS = {
+  obs: "var(--series-obs)",
+  find: "var(--series-find)",
+  proc: "var(--series-proc)",
+  socper: "var(--series-4)",
+  diag: "var(--series-5)"
+};
+
+const COLOR_LABELS = {
+  obs: "Observation",
+  find: "Finding",
+  proc: "Procedure",
+  socper: "Social circumstance",
+  diag: "Diagnosis"
+};
+
+// --- KPI ROW ---
+const totalCoded = Object.values(DATA).reduce((s, d) => s + d.anyCoded, 0);
+const totalRows = Object.values(DATA).reduce((s, d) => s + d.total, 0);
+const distinctCodes = new Set();
+Object.values(DATA).forEach(d => {
+  ["obs","find","proc","socper","diag"].forEach(k => {
+    (d[k] || []).forEach(([code]) => distinctCodes.add(code));
+  });
+});
+
+document.getElementById("kpi-row").innerHTML = `
+  <div class="stat-tile"><div class="label">Total coded rows</div><div class="value">${fmt(totalCoded)}</div><div class="detail">across 6 clinical tables</div></div>
+  <div class="stat-tile"><div class="label">Total table rows</div><div class="value">${fmt(totalRows)}</div><div class="detail">in the 6 tables shown</div></div>
+  <div class="stat-tile"><div class="label">Overall population</div><div class="value">${pct(totalCoded, totalRows)}</div><div class="detail">rows with at least one coded field</div></div>
+  <div class="stat-tile"><div class="label">Distinct SNOMED codes</div><div class="value">${distinctCodes.size}</div><div class="detail">across all coded fields</div></div>
+`;
+
+// --- TOOLTIP ---
+const tooltip = document.getElementById("tooltip");
+const ttValue = document.getElementById("tt-value");
+const ttLabel = document.getElementById("tt-label");
+
+function showTooltip(e, code, count, total, type) {
+  ttValue.textContent = `${fmt(count)} (${pct(count, total)})`;
+  ttLabel.textContent = `${label(code)} — ${code} [${COLOR_LABELS[type]}]`;
+  tooltip.style.display = "block";
+  const rect = tooltip.getBoundingClientRect();
+  tooltip.style.left = Math.min(e.clientX + 12, window.innerWidth - rect.width - 12) + "px";
+  tooltip.style.top = Math.min(e.clientY - 8, window.innerHeight - rect.height - 12) + "px";
+}
+
+function hideTooltip() {
+  tooltip.style.display = "none";
+}
+
+// --- CHART BUILDER ---
+function buildBarChart(entries, maxVal, total, color, type) {
+  return entries.map(([code, count]) => {
+    const widthPct = (count / maxVal * 100);
+    return `<div class="bar-row" data-code="${code}" data-count="${count}" data-type="${type}">
+      <div class="bar-label" title="${label(code)} (${code})">${label(code)}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${widthPct}%; background:${color};"></div></div>
+      <div class="bar-value">${fmt(count)}</div>
+    </div>`;
+  }).join("");
+}
+
+function renderCard(key, d) {
+  const card = document.createElement("div");
+  card.className = "card";
+
+  let legendHtml = '<div class="legend">';
+  const types = [];
+  if (d.obs && d.obs.length) types.push("obs");
+  if (d.find && d.find.length) types.push("find");
+  if (d.proc && d.proc.length) types.push("proc");
+  if (d.socper && d.socper.length) types.push("socper");
+  if (d.diag && d.diag.length) types.push("diag");
+
+  types.forEach(t => {
+    legendHtml += `<div class="legend-item"><div class="legend-swatch" style="background:${COLORS[t]}"></div>${COLOR_LABELS[t]}</div>`;
+  });
+  legendHtml += "</div>";
+
+  // Merge all entries for unified max
+  let allEntries = [];
+  types.forEach(t => {
+    (d[t] || []).forEach(e => allEntries.push([...e, t]));
+  });
+  allEntries.sort((a, b) => b[1] - a[1]);
+  const maxVal = allEntries.length ? allEntries[0][1] : 1;
+
+  let barsHtml = '<div class="bar-chart">';
+  allEntries.forEach(([code, count, type]) => {
+    const widthPct = (count / maxVal * 100);
+    barsHtml += `<div class="bar-row" data-code="${code}" data-count="${count}" data-type="${type}">
+      <div class="bar-label" title="${label(code)} (${code})">${label(code)}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${widthPct}%; background:${COLORS[type]};"></div></div>
+      <div class="bar-value">${fmt(count)}</div>
+    </div>`;
+  });
+  barsHtml += "</div>";
+
+  card.innerHTML = `
+    <h2>${d.title}</h2>
+    <div class="card-sub">${d.sub} Coded: ${fmt(d.anyCoded)} (${pct(d.anyCoded, d.total)})</div>
+    ${types.length > 1 ? legendHtml : ""}
+    ${barsHtml}
+  `;
+
+  // Tooltips
+  card.querySelectorAll(".bar-row").forEach(row => {
+    const fill = row.querySelector(".bar-fill");
+    fill.addEventListener("pointermove", e => {
+      showTooltip(e, row.dataset.code, +row.dataset.count, d.total, row.dataset.type);
+    });
+    fill.addEventListener("pointerleave", hideTooltip);
+  });
+
+  return card;
+}
+
+const chartsEl = document.getElementById("charts");
+Object.entries(DATA).forEach(([key, d]) => {
+  chartsEl.appendChild(renderCard(key, d));
+});
+
+// --- SUMMARY TABLE ---
+const tbody = document.getElementById("summary-body");
+Object.entries(DATA).forEach(([key, d]) => {
+  const codes = new Set();
+  ["obs","find","proc","socper","diag"].forEach(t => {
+    (d[t] || []).forEach(([c]) => codes.add(c));
+  });
+  const tr = document.createElement("tr");
+  tr.innerHTML = `
+    <td><strong>${key}</strong></td>
+    <td>${d.title.split(" — ")[1] || ""}</td>
+    <td class="num">${fmt(d.total)}</td>
+    <td class="num">${fmt(d.anyCoded)}</td>
+    <td class="num">${pct(d.anyCoded, d.total)}</td>
+    <td class="num">${codes.size}</td>
+  `;
+  tbody.appendChild(tr);
+});
+</script>
+</body>
+</html>
