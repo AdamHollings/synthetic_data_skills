@@ -186,6 +186,13 @@ CROSS_FIELD_RULES = [
         "level": "L3",
         "test_description": "NHSNumberMother starts with '999' (synthetic test range)",
     },
+    {
+        "id": "XR07",
+        "description": "Maternal death recorded consistently",
+        "level": "L3",
+        "test_description": ("PersonDeathDateMother populated <-> discharge method 4 (died) "
+                             "in MSD301 and MSD501"),
+    },
 ]
 
 # ---------------------------------------------------------------------------

@@ -17,3 +17,8 @@ SCHEMA_PATH = ROOT / "schemas" / "msds_v2.0.31.json"
 OUTPUT_DIR = ROOT / "data" / "msds_medfi"
 
 EFFECTIVE_FROM = "2025-04-15T09:00:00"
+
+# Deliberate inclusion: at the true rate (9.7 per 100,000) a 20k cohort often has no maternal
+# death, so downstream code paths go untested. This many deaths are forced, each on the first
+# mother after a seeded start point who had a major PPH (>= 1,000 mL). Reported in REPORT.md.
+FORCED_MATERNAL_DEATHS = 1

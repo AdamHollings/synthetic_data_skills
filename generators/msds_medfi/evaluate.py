@@ -572,6 +572,24 @@ def check_l3(data_dir):
         source="NHS test range requirement",
     ))
 
+    # XR07: maternal death recorded consistently across MSD001, MSD301 and MSD501
+    xr = next(c for c in CROSS_FIELD_RULES if c["id"] == "XR07")
+    dead_mothers = {m["LPIDMother"] for m in msd001 if m.get("PersonDeathDateMother")}
+    dead = {r["PregnancyID"] for r in load_csv(data_dir / "MSD101.csv") if r["LPIDMother"] in dead_mothers}
+    died_301 = {r["PregnancyID"] for r in load_csv(data_dir / "MSD301.csv")
+                if r.get("DischMethCodeMothPostDelHospProvSpell") == "4"}
+    died_501 = {r["PregnancyID"] for r in load_csv(data_dir / "MSD501.csv")
+                if r.get("DischMethCodeHospProvSpell") == "4"}
+    mismatches = len(dead ^ died_301) + len(dead ^ died_501)
+    results.append(ValidationResult(
+        constraint_id=xr["id"], level="L3", scope="Clinical: maternal death",
+        test_description=xr["test_description"], metric_name="rule_pass",
+        metric_value=mismatches, rag="GREEN" if mismatches == 0 else "RED",
+        evidence=(f"{mismatches} mismatches" if mismatches
+                  else f"PASS ({len(dead)} maternal death(s), consistent in all three tables)"),
+        source="TOS discharge method code 4 = patient died",
+    ))
+
     return results
 
 

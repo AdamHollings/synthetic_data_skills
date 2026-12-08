@@ -19,6 +19,7 @@ from tqdm import tqdm
 from . import config
 from .missingness import (MANDATORY_FIELDS, ROW_DROP_TABLES, apply_missingness,
                           drop_activity_rows)
+from .distributions import MAJOR_PPH_THRESHOLD_ML
 from .providers import assign_providers, generate_providers
 from .state_builder import build_state
 from .table_builders import (
@@ -243,10 +244,18 @@ def main():
     # 5. Build all states and table rows
     table_data = defaultdict(list)
 
+    forced_start = random.Random(seed + 1).randrange(n_mothers)
+    forced_left, forced_ids = config.FORCED_MATERNAL_DEATHS, []
+
     print(f"Building {n_mothers:,} mother records...")
     for mother_id in tqdm(range(n_mothers), desc="Mothers", unit="rec"):
         provider = provider_assignments[mother_id]
         state = build_state(mother_id, provider, seed)
+        if (forced_left and mother_id >= forced_start and not state["maternal_death"]
+                and state["blood_loss_ml"] >= MAJOR_PPH_THRESHOLD_ML):
+            state = build_state(mother_id, provider, seed, force_death=True)
+            forced_left -= 1
+            forced_ids.append(mother_id)
         state["built"] = {}
 
         for table_id, builder in TABLE_BUILDERS.items():
@@ -258,6 +267,11 @@ def main():
                 apply_missingness(rows, provider, state["rng"],
                                   excluded_fields=MANDATORY_FIELDS)
                 table_data[table_id].extend(rows)
+
+    if forced_left:
+        print(f"WARNING: only {len(forced_ids)} of {config.FORCED_MATERNAL_DEATHS} forced maternal deaths placed")
+    print("Forced maternal deaths (deliberate inclusion): "
+          + ", ".join(f"LP{m:08d}" for m in forced_ids))
 
     # 6. MSD000 header
     print("Building MSD000 header...")

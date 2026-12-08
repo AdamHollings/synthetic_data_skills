@@ -206,7 +206,9 @@ def build_msd001(state):
     death_date = None
     death_time = None
     if s["maternal_death"]:
-        death_date = s["delivery_date"] + timedelta(days=s["rng"].randint(0, 7))
+        # Died in hospital: death coincides with the delivery-spell discharge (method 4 in MSD301).
+        d = s["discharge_date"]
+        death_date = datetime(d.year, d.month, d.day, s["rng"].randint(0, 23), s["rng"].randint(0, 59))
         death_time = death_date
 
     row = {
@@ -1149,6 +1151,11 @@ def build_msd501(state):
         "DischMethCodeHospProvSpell": weighted_choice(s["rng"], DISCHARGE_METHOD_WEIGHTS),
         "DischDestCodeHospProvSpell": weighted_choice(s["rng"], DISCHARGE_DEST_WEIGHTS),
     }
+    # Discharge method 4 (died) only for the mother who died; destination 79 = patient died.
+    if s["maternal_death"]:
+        row["DischMethCodeHospProvSpell"], row["DischDestCodeHospProvSpell"] = "4", "79"
+    elif row["DischMethCodeHospProvSpell"] == "4":
+        row["DischMethCodeHospProvSpell"] = "1"
     row.update(bp)
     return [row]
 

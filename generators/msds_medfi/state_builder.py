@@ -177,7 +177,9 @@ def _sample_delivery_method_multiple(rng, n_babies, presentation, gestation_week
     if presentation != "01":  # 1.10.3-1.10.4: first twin not cephalic
         return "7" if gestation_weeks >= 36 else "8"
     if gestation_weeks >= 32 and rng.random() < TWIN_PLANNED_CS_SHARE:
-        return "7"
+        # Planned birth is offered from 36-37 weeks (1.9.9-1.9.10); a CS before that is
+        # an indicated early delivery, coded as emergency.
+        return "7" if gestation_weeks >= 36 else "8"
     if rng.random() < TWIN_PLANNED_VAGINAL_TO_CS:  # 1.10.2
         return "8"
     return _sample_delivery_method(rng, *singleton_args, exclude_cs=True)
@@ -460,8 +462,11 @@ def _sample_social_circumstances(rng):
     return circs if circs else ["employment_full_time"]
 
 
-def build_state(mother_id, provider, master_seed):
-    """Build a complete patient state via ordered conditional sampling."""
+def build_state(mother_id, provider, master_seed, force_death=False):
+    """Build a complete patient state via ordered conditional sampling.
+
+    force_death marks a deliberately included maternal death without changing any other draw.
+    """
     seed_i = master_seed + mother_id
     rng = random.Random(seed_i)
     fake = Faker("en_GB")
@@ -553,7 +558,7 @@ def build_state(mother_id, provider, master_seed):
     outcome = _sample_outcome(rng, ethnic_group, gestation_weeks, delivery_method)
 
     # --- Maternal death ---
-    maternal_death = rng.random() < MATERNAL_DEATH_RATE
+    maternal_death = rng.random() < MATERNAL_DEATH_RATE or force_death
 
     # --- Dates ---
     lmp = delivery_date_only - timedelta(days=gestation_days)
